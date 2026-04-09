@@ -3,6 +3,7 @@ package openai
 import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 )
 
 const (
@@ -14,10 +15,11 @@ func resolveEndpointOverride(modelName, requestedEndpoint string) (string, bool)
 	if modelName == "" {
 		return "", false
 	}
-	info := registry.GetGlobalRegistry().GetModelInfo(modelName, "")
+	lookupModel := util.StripModelNamespace(modelName)
+	info := registry.GetGlobalRegistry().GetModelInfo(lookupModel, "")
 	if info == nil {
-		baseModel := thinking.ParseSuffix(modelName).ModelName
-		if baseModel != "" && baseModel != modelName {
+		baseModel := util.StripModelNamespace(thinking.ParseSuffix(modelName).ModelName)
+		if baseModel != "" && baseModel != lookupModel {
 			info = registry.GetGlobalRegistry().GetModelInfo(baseModel, "")
 		}
 	}

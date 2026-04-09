@@ -1582,6 +1582,7 @@ func FetchGitHubCopilotModels(ctx context.Context, auth *cliproxyauth.Auth, cfg 
 	now := time.Now().Unix()
 	models := make([]*registry.ModelInfo, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
+	modelMap := make(map[string]*registry.ModelInfo, len(entries))
 	for _, entry := range entries {
 		if entry.ID == "" {
 			continue
@@ -1642,6 +1643,30 @@ func FetchGitHubCopilotModels(ctx context.Context, auth *cliproxyauth.Auth, cfg 
 		}
 
 		models = append(models, m)
+		modelMap[m.ID] = m
+	}
+
+	if cfg != nil && cfg.OAuthModelAlias != nil {
+		for _, alias := range cfg.OAuthModelAlias["github-copilot"] {
+			name := strings.TrimSpace(alias.Name)
+			aliasID := strings.TrimSpace(alias.Alias)
+			if name == "" || aliasID == "" || strings.EqualFold(name, aliasID) {
+				continue
+			}
+			if _, exists := seen[aliasID]; exists {
+				continue
+			}
+			base, ok := modelMap[name]
+			if !ok {
+				continue
+			}
+			clone := *base
+			clone.ID = aliasID
+			clone.DisplayName = aliasID
+			clone.UserDefined = true
+			models = append(models, &clone)
+			seen[aliasID] = struct{}{}
+		}
 	}
 
 	log.Infof("github-copilot: fetched %d models from API", len(models))

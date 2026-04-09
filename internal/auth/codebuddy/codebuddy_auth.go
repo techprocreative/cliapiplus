@@ -21,7 +21,8 @@ import (
 
 const (
 	BaseURL       = "https://copilot.tencent.com"
-	DefaultDomain = "www.codebuddy.cn"
+	DefaultDomain = "www.codebuddy.ai"
+	PublicBaseURL = "https://www.codebuddy.ai"
 	UserAgent     = "CLI/2.63.2 CodeBuddy/2.63.2"
 
 	codeBuddyStatePath   = "/v2/plugin/auth/state"
@@ -112,9 +113,17 @@ requestID := uuid.NewString()
 		return nil, fmt.Errorf("codebuddy: auth state response missing state or authUrl")
 	}
 
+	authURL := strings.TrimSpace(result.Data.AuthURL)
+	publicAuthURL := authURL
+	if result.Data.State != "" {
+		normalizedState := strings.ReplaceAll(result.Data.State, "-", "")
+		publicAuthURL = fmt.Sprintf("%s/console/auth/login/.apisix/redirect?platform=CLI&st=%s", PublicBaseURL, url.QueryEscape(normalizedState))
+		log.Infof("codebuddy: generated public auth url state=%s normalized=%s url=%s", result.Data.State, normalizedState, publicAuthURL)
+	}
+
 	return &AuthState{
 		State:   result.Data.State,
-		AuthURL: result.Data.AuthURL,
+		AuthURL: publicAuthURL,
 	}, nil
 }
 
@@ -182,6 +191,7 @@ func (a *CodeBuddyAuth) PollForToken(ctx context.Context, state string) (*CodeBu
 		if err := json.Unmarshal(body, &result); err != nil {
 			continue
 		}
+		log.Infof("codebuddy: poll state=%s code=%d msg=%s", state, result.Code, result.Msg)
 
 		switch result.Code {
 		case codeSuccess:

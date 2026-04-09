@@ -792,19 +792,29 @@ func (h *BaseAPIHandler) getRequestDetails(modelName string) (providers []string
 
 	parsed := thinking.ParseSuffix(resolvedModelName)
 	baseModel := strings.TrimSpace(parsed.ModelName)
+	providerLookupModel := util.StripModelNamespace(baseModel)
 
-	providers = util.GetProviderName(baseModel)
+	providers = util.GetProviderName(providerLookupModel)
 	// Fallback: if baseModel has no provider but differs from resolvedModelName,
 	// try using the full model name. This handles edge cases where custom models
 	// may be registered with their full suffixed name (e.g., "my-model(8192)").
 	// Evaluated in Story 11.8: This fallback is intentionally preserved to support
 	// custom model registrations that include thinking suffixes.
 	if len(providers) == 0 && baseModel != resolvedModelName {
-		providers = util.GetProviderName(resolvedModelName)
+		fallbackModel := util.StripModelNamespace(resolvedModelName)
+		providers = util.GetProviderName(fallbackModel)
 	}
 
 	if len(providers) == 0 {
 		return nil, "", &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: fmt.Errorf("unknown provider for model %s", modelName)}
+	}
+
+	if providerLookupModel != "" && providerLookupModel != baseModel {
+		if parsed.HasSuffix {
+			resolvedModelName = fmt.Sprintf("%s(%s)", providerLookupModel, parsed.RawSuffix)
+		} else {
+			resolvedModelName = providerLookupModel
+		}
 	}
 
 	// The thinking suffix is preserved in the model name itself, so no

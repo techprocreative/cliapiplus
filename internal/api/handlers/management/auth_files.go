@@ -27,6 +27,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/auth/claude"
+	codebuddyauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/codebuddy"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/auth/copilot"
 	cursorauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/cursor"
@@ -2582,6 +2583,70 @@ func (h *Handler) RequestQwenToken(c *gin.Context) {
 	c.JSON(200, gin.H{"status": "ok", "url": authURL, "state": state})
 }
 
+func (h *Handler) RequestCodeBuddyToken(c *gin.Context) {
+	ctx := context.Background()
+	ctx = PopulateAuthContext(ctx, c)
+
+	fmt.Println("Initializing CodeBuddy authentication...")
+
+	state := fmt.Sprintf("cdb-%d", time.Now().UnixNano())
+	authSvc := codebuddyauth.NewCodeBuddyAuth(h.cfg)
+
+	authState, err := authSvc.FetchAuthState(ctx)
+	if err != nil {
+		log.Errorf("Failed to fetch CodeBuddy auth state: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authorization url"})
+		return
+	}
+
+	RegisterOAuthSession(state, "codebuddy")
+
+	go func() {
+		fmt.Println("Waiting for authentication...")
+		tokenStorage, errPoll := authSvc.PollForToken(ctx, authState.State)
+		if errPoll != nil {
+			SetOAuthSessionError(state, "Authentication failed")
+			fmt.Printf("Authentication failed: %v\n", errPoll)
+			return
+		}
+
+		label := strings.TrimSpace(tokenStorage.UserID)
+		if label == "" {
+			label = "codebuddy-user"
+		}
+
+		fileName := fmt.Sprintf("codebuddy-%s.json", label)
+		record := &coreauth.Auth{
+			ID:       fileName,
+			Provider: "codebuddy",
+			FileName: fileName,
+			Label:    label,
+			Storage:  tokenStorage,
+			Metadata: map[string]any{
+				"access_token":  tokenStorage.AccessToken,
+				"refresh_token": tokenStorage.RefreshToken,
+				"user_id":       tokenStorage.UserID,
+				"domain":        tokenStorage.Domain,
+				"expires_in":    tokenStorage.ExpiresIn,
+				"type":          "codebuddy",
+			},
+		}
+
+		savedPath, errSave := h.saveTokenRecord(ctx, record)
+		if errSave != nil {
+			log.Errorf("Failed to save CodeBuddy tokens: %v", errSave)
+			SetOAuthSessionError(state, "Failed to save authentication tokens")
+			return
+		}
+
+		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
+		CompleteOAuthSession(state)
+		CompleteOAuthSessionsByProvider("codebuddy")
+	}()
+
+	c.JSON(200, gin.H{"status": "ok", "url": authState.AuthURL, "state": state})
+}
+
 func (h *Handler) RequestKimiToken(c *gin.Context) {
 	ctx := context.Background()
 	ctx = PopulateAuthContext(ctx, c)
@@ -3498,13 +3563,14 @@ func (h *Handler) RequestKiroToken(c *gin.Context) {
 					expiresAt := time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second)
 					email := kiroauth.ExtractEmailFromJWT(tokenResp.AccessToken)
 
-					idPart := kiroauth.SanitizeEmailForFilename(email)
-					if idPart == "" {
-						idPart = fmt.Sprintf("%d", time.Now().UnixNano()%100000)
-					}
-
 					now := time.Now()
-					fileName := fmt.Sprintf("kiro-aws-%s.json", idPart)
+					fileName := kiroauth.GenerateTokenFileName(&kiroauth.KiroTokenData{
+						AuthMethod:   "builder-id",
+						Provider:     "AWS",
+						ClientID:     regResp.ClientID,
+						ClientSecret: regResp.ClientSecret,
+						Email:        email,
+					})
 
 					record := &coreauth.Auth{
 						ID:       fileName,

@@ -35,6 +35,11 @@ func GetProviderName(modelName string) []string {
 		return nil
 	}
 
+	lookupNames := []string{modelName}
+	if idx := strings.Index(modelName, "/"); idx > 0 && idx < len(modelName)-1 {
+		lookupNames = append(lookupNames, modelName[idx+1:])
+	}
+
 	providers := make([]string, 0, 4)
 	seen := make(map[string]struct{})
 
@@ -49,8 +54,10 @@ func GetProviderName(modelName string) []string {
 		providers = append(providers, name)
 	}
 
-	for _, provider := range registry.GetGlobalRegistry().GetModelProviders(modelName) {
-		appendProvider(provider)
+	for _, lookupName := range lookupNames {
+		for _, provider := range registry.GetGlobalRegistry().GetModelProviders(lookupName) {
+			appendProvider(provider)
+		}
 	}
 
 	if len(providers) > 0 {
@@ -88,6 +95,17 @@ func ResolveAutoModel(modelName string) string {
 
 	log.Infof("Resolved 'auto' model to: %s", firstModel)
 	return firstModel
+}
+
+// StripModelNamespace removes a credential/provider namespace prefix from a model
+// name when it is in the form "prefix/model". Thinking suffixes should already be
+// removed before calling this helper.
+func StripModelNamespace(modelName string) string {
+	trimmed := strings.TrimSpace(modelName)
+	if idx := strings.Index(trimmed, "/"); idx > 0 && idx < len(trimmed)-1 {
+		return trimmed[idx+1:]
+	}
+	return trimmed
 }
 
 // IsOpenAICompatibilityAlias checks if the given model name is an alias
